@@ -7,7 +7,7 @@ import com.google.gson.JsonObject;
 
 public final class JsonRpc {
     public static final String SERVER_NAME = "baritone-mcp";
-    public static final String SERVER_VERSION = "1.0.0";
+    public static final String SERVER_VERSION = "1.1.0";
     private static final String LATEST_PROTOCOL = "2025-06-18";
     private static final String[] SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18"};
 
@@ -89,7 +89,7 @@ public final class JsonRpc {
         result.addProperty("protocolVersion", protocol);
         result.add("capabilities", capabilities);
         result.add("serverInfo", serverInfo);
-        result.addProperty("instructions", "Controls the Baritone pathfinding mod in Minecraft. Call get_status to inspect the player and pathing state. Call execute_command with Baritone commands such as goto 100 64 -200, mine diamond_ore, farm, build, follow Steve, explore 500, or stop. Use get_settings and set_setting to read or change gameplay behavior settings. Visual, camera, chat, rendering, and anti-cheat settings are intentionally unavailable.");
+        result.addProperty("instructions", "Controls the Baritone pathfinding mod in Minecraft. Call get_status to inspect the player and pathing state. Call execute_command with Baritone commands such as goto 100 64 -200, mine diamond_ore, farm, build, follow Steve, explore 500, or stop. Use the other tools to craft, smelt, equip, eat, place, interact and fight; they only work in single-player by default. Turn on set_guard before dangerous work and use wait to follow long jobs. Use get_settings and set_setting to read or change gameplay behavior settings. Visual, camera, chat, rendering, and anti-cheat settings are intentionally unavailable.");
         return result;
     }
 

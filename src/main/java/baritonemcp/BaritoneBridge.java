@@ -84,6 +84,9 @@ public final class BaritoneBridge {
         if (BLOCKED_COMMANDS.contains(firstToken)) {
             throw new IllegalArgumentException("The Baritone '" + firstToken + "' command is not available over MCP. Use get_settings and set_setting for exposed gameplay settings.");
         }
+        if (Set.of("stop", "cancel", "c", "forcecancel").contains(firstToken)) {
+            Actions.abort();
+        }
         return onMain(() -> {
             boolean accepted;
             try {
@@ -98,6 +101,11 @@ public final class BaritoneBridge {
             result.add("status", buildStatus());
             return result;
         }, timeoutMillis);
+    }
+
+    /** Runs a command for internal use, without the MCP command policy or a status report. */
+    static void command(String command, long timeoutMillis) throws Exception {
+        onMain(() -> invoke(executeCommand, commandManager, command), timeoutMillis);
     }
 
     public static JsonObject status(long timeoutMillis) throws Exception {
@@ -257,6 +265,7 @@ public final class BaritoneBridge {
             result.addProperty("baritoneAvailable", false);
             result.addProperty("baritoneError", message(throwable));
         }
+        Actions.addStatus(result);
         return result;
     }
 

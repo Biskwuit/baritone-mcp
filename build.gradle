@@ -3,25 +3,32 @@ plugins {
 }
 
 group = 'baritonemcp'
-version = '1.0.0'
+version = '1.1.0'
 
 repositories {
     mavenCentral()
 }
 
+// The game is not redistributable, so pass the jars of an installed 26.3 client, separated like a Java classpath:
+//   ./gradlew build -PminecraftClasspath=/path/minecraft-client-26.3.jar:/path/other-library.jar
+def minecraftClasspath = providers.gradleProperty('minecraftClasspath')
+
 dependencies {
+    if (minecraftClasspath.present) {
+        compileOnly files(minecraftClasspath.get().split(File.pathSeparator))
+    }
     compileOnly files('libs/fabric-loader-0.20.1.jar')
     compileOnly files('libs/gson-2.14.0.jar')
 }
 
 java {
-    sourceCompatibility = JavaVersion.VERSION_21
-    targetCompatibility = JavaVersion.VERSION_21
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
 }
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
-    options.release = 21
+    options.release = 25
 }
 
 jar {

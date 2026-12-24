@@ -12,6 +12,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -22,8 +23,7 @@ import java.util.concurrent.Executors;
 
 public final class McpServer {
     public static final McpServer INSTANCE = new McpServer();
-    private static final String CORS_METHODS = "GET, POST, DELETE, OPTIONS";
-    private static final String CORS_HEADERS = "Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, Authorization";
+    private static final int MAX_BODY_BYTES = 1 << 20;
 
     private final Map<String, SseSession> sseSessions = new ConcurrentHashMap<>();
     private final Map<String, Boolean> httpSessions = new ConcurrentHashMap<>();
@@ -83,12 +83,10 @@ public final class McpServer {
     }
 
     private void handleMcp(HttpExchange exchange) throws IOException {
-        cors(exchange);
-        String method = exchange.getRequestMethod();
-        if ("OPTIONS".equalsIgnoreCase(method)) {
-            respondEmpty(exchange, 204);
+        if (!authorized(exchange, true)) {
             return;
         }
+        String method = exchange.getRequestMethod();
         if ("GET".equalsIgnoreCase(method)) {
             if (!acceptsSse(exchange)) {
                 respondEmpty(exchange, 405);
@@ -142,9 +140,7 @@ public final class McpServer {
     }
 
     private void handleLegacySse(HttpExchange exchange) throws IOException {
-        cors(exchange);
-        if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
-            respondEmpty(exchange, 204);
+        if (!authorized(exchange, true)) {
             return;
         }
         if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
@@ -156,9 +152,7 @@ public final class McpServer {
     }
 
     private void handleLegacyMessage(HttpExchange exchange) throws IOException {
-        cors(exchange);
-        if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
-            respondEmpty(exchange, 204);
+        if (!authorized(exchange, true)) {
             return;
         }
         if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
@@ -189,9 +183,7 @@ public final class McpServer {
     }
 
     private void handleHealth(HttpExchange exchange) throws IOException {
-        cors(exchange);
-        if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
-            respondEmpty(exchange, 204);
+        if (!authorized(exchange, false)) {
             return;
         }
         JsonObject health = new JsonObject();
@@ -340,17 +332,44 @@ public final class McpServer {
         exchange.close();
     }
 
-    private void cors(HttpExchange exchange) {
-        exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
-        exchange.getResponseHeaders().set("Access-Control-Allow-Methods", CORS_METHODS);
-        exchange.getResponseHeaders().set("Access-Control-Allow-Headers", CORS_HEADERS);
-        exchange.getResponseHeaders().set("Access-Control-Expose-Headers", "Mcp-Session-Id");
-        exchange.getResponseHeaders().set("Access-Control-Max-Age", "86400");
+    /**
+     * Rejects web pages (they always send an Origin on cross-site requests, and a foreign Host
+     * when using DNS rebinding) and any client that does not know the token.
+     */
+    private boolean authorized(HttpExchange exchange, boolean tokenRequired) throws IOException {
+        if (exchange.getRequestHeaders().containsKey("Origin") || !knownHost(exchange.getRequestHeaders().getFirst("Host"))) {
+            respondEmpty(exchange, 403);
+            return false;
+        }
+        if (!tokenRequired) {
+            return true;
+        }
+        String header = exchange.getRequestHeaders().getFirst("Authorization");
+        byte[] given = (header == null ? "" : header).getBytes(StandardCharsets.UTF_8);
+        byte[] expected = ("Bearer " + config.token).getBytes(StandardCharsets.UTF_8);
+        if (!MessageDigest.isEqual(given, expected)) {
+            respondEmpty(exchange, 401);
+            return false;
+        }
+        return true;
+    }
+
+    private boolean knownHost(String header) {
+        if (header == null) {
+            return false;
+        }
+        String name = header.replaceFirst(":\\d+$", "");
+        return name.equalsIgnoreCase("localhost") || name.equals("127.0.0.1") || name.equals("[::1]")
+                || name.equalsIgnoreCase(config.host);
     }
 
     private String readBody(HttpExchange exchange) throws IOException {
         try (InputStream input = exchange.getRequestBody()) {
-            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            byte[] bytes = input.readNBytes(MAX_BODY_BYTES + 1);
+            if (bytes.length > MAX_BODY_BYTES) {
+                throw new IOException("Request body is too large");
+            }
+            return new String(bytes, StandardCharsets.UTF_8);
         }
     }
 

@@ -3,6 +3,9 @@ package baritonemcp;
 import com.google.gson.JsonObject;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.SecureRandom;
+import java.util.HexFormat;
 import net.fabricmc.loader.api.FabricLoader;
 
 public final class McpConfig {
@@ -12,6 +15,8 @@ public final class McpConfig {
     public String host = "127.0.0.1";
     public int port = 8080;
     public int requestTimeoutSeconds = 30;
+    public boolean allowMultiplayerActions = false;
+    public String token = "";
 
     public static McpConfig current() {
         McpConfig local = current;
@@ -22,28 +27,49 @@ public final class McpConfig {
         McpConfig config = new McpConfig();
         Path path = FabricLoader.getInstance().getConfigDir().resolve("baritone-mcp.json");
         try {
+            JsonObject object = new JsonObject();
             if (Files.exists(path)) {
-                JsonObject object = Json.parseObject(Files.readString(path));
+                object = Json.parseObject(Files.readString(path));
                 config.enabled = Json.bool(object, "enabled", config.enabled);
                 config.host = Json.string(object, "host", config.host);
                 config.port = Json.integer(object, "port", config.port);
                 config.requestTimeoutSeconds = Json.integer(object, "requestTimeoutSeconds", config.requestTimeoutSeconds);
-            } else {
+                config.allowMultiplayerActions = Json.bool(object, "allowMultiplayerActions", false);
+                config.token = Json.string(object, "token", "").trim();
+            }
+            if (config.token.isEmpty()) {
+                config.token = newToken();
                 Files.createDirectories(path.getParent());
-                JsonObject object = new JsonObject();
                 object.addProperty("enabled", config.enabled);
                 object.addProperty("host", config.host);
                 object.addProperty("port", config.port);
                 object.addProperty("requestTimeoutSeconds", config.requestTimeoutSeconds);
+                object.addProperty("allowMultiplayerActions", config.allowMultiplayerActions);
+                object.addProperty("token", config.token);
                 Files.writeString(path, Json.GSON.toJson(object));
+                try {
+                    Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------"));
+                } catch (UnsupportedOperationException ignored) {
+                    // Not a POSIX file system.
+                }
             }
         } catch (Exception exception) {
             Log.warn("Unable to read MCP config: " + exception.getMessage());
+        }
+        if (config.token.isEmpty()) {
+            // Never run without a token, even when the config file is unreadable.
+            config.token = newToken();
         }
         config.applyOverrides();
         config.sanitize();
         current = config;
         return config;
+    }
+
+    private static String newToken() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return HexFormat.of().formatHex(bytes);
     }
 
     private void applyOverrides() {

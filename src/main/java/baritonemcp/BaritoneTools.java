@@ -7,6 +7,8 @@ import com.google.gson.JsonPrimitive;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
 
 public final class BaritoneTools {
     private BaritoneTools() {
@@ -19,7 +21,84 @@ public final class BaritoneTools {
         tools.add(tool("get_settings", "List the gameplay-behavior Baritone settings exposed to MCP. Visual, camera, chat, rendering, and anti-cheat settings are never exposed.", settingsSchema()));
         tools.add(tool("set_setting", "Change one exposed gameplay-behavior Baritone setting. The value is parsed by Baritone and saved to settings.txt.", setSettingSchema()));
         tools.add(tool("list_commands", "List every Baritone command with its aliases, short description, and help text.", emptySchema()));
+        addActionTools(tools);
         return tools;
+    }
+
+    private static JsonObject property(String type, String description) {
+        JsonObject property = new JsonObject();
+        property.addProperty("type", type);
+        property.addProperty("description", description);
+        return property;
+    }
+
+    /** Arguments are name, schema pairs. A name ending in '!' is required. */
+    private static JsonObject schema(Object... pairs) {
+        JsonObject properties = new JsonObject();
+        JsonArray required = new JsonArray();
+        for (int i = 0; i < pairs.length; i += 2) {
+            String name = (String) pairs[i];
+            if (name.endsWith("!")) {
+                name = name.substring(0, name.length() - 1);
+                required.add(name);
+            }
+            properties.add(name, (JsonObject) pairs[i + 1]);
+        }
+        JsonObject schema = new JsonObject();
+        schema.addProperty("type", "object");
+        schema.add("properties", properties);
+        if (!required.isEmpty()) {
+            schema.add("required", required);
+        }
+        schema.addProperty("additionalProperties", false);
+        return schema;
+    }
+
+    private static void addActionTools(JsonArray tools) {
+        JsonObject item = property("string", "Item id, for example iron_pickaxe.");
+        JsonObject x = property("integer", "Block X");
+        JsonObject y = property("integer", "Block Y");
+        JsonObject z = property("integer", "Block Z");
+        JsonObject blocks = property("array", "Block ids to locate, up to 24 blocks away.");
+        blocks.add("items", property("string", "Block id"));
+        tools.add(tool("get_inventory", "List items, worn equipment, durability, food and health.", emptySchema()));
+        tools.add(tool("scan", "List nearby mobs and, optionally, positions of given blocks.", schema("radius", property("integer", "Blocks, 1-48, default 16."), "blocks", blocks)));
+        tools.add(tool("craft", "Craft an item from the inventory. Uses a crafting table in reach, or places one from the inventory. Intermediate items are not crafted automatically.", schema("item!", item, "count", property("integer", "How many items to make, default 1."))));
+        tools.add(tool("smelt", "Load a furnace in reach, or place one from the inventory, and return at once.", schema("item!", property("string", "Input item, for example raw_iron or beef."), "count", property("integer", "1-64, default 1."), "fuel", property("string", "Fuel item. Chosen automatically if omitted."))));
+        tools.add(tool("collect_furnace", "Take finished items from the furnace in reach.", emptySchema()));
+        tools.add(tool("equip", "Wear armor, or hold an item.", schema("item!", item, "slot", property("string", "armor (default), mainhand or offhand. Use offhand for shields."))));
+        tools.add(tool("eat", "Eat until one item is consumed. Picks the best safe food if no item is given.", schema("item", item)));
+        tools.add(tool("place_block", "Place a block or bed, at a position or on the nearest free floor.", schema("item!", item, "x", x, "y", y, "z", z)));
+        tools.add(tool("use_on_block", "Right-click a block in reach, by type or position, optionally holding an item. For beds, doors, buttons, portal frames, flint and steel.", schema("block", property("string", "Block id. Omit when giving a position."), "x", x, "y", y, "z", z, "item", item)));
+        tools.add(tool("use_item", "Right-click with an item in the air, for example ender_eye, bucket or bow.", schema("item!", item, "x", property("number", "Look at X"), "y", property("number", "Look at Y"), "z", property("number", "Look at Z"), "holdSeconds", property("number", "0-10. Use 1.2 to draw a bow."))));
+        tools.add(tool("attack", "Hunt one type of mob with the best weapon. Stops at low health. Never targets players, tamed or named mobs.", schema("entity!", property("string", "Entity id, for example cow or zombie."), "count", property("integer", "Kills wanted, default 1."), "seconds", property("integer", "Limit, 1-60, default 30."))));
+        tools.add(tool("interact_entity", "Right-click a mob in reach, for example to shear, breed or trade.", schema("entity!", property("string", "Entity id"), "item", item)));
+        tools.add(tool("set_guard", "Turn on or off automatic self-defense and eating while other work runs. It cannot prevent every death.", schema("enabled!", property("boolean", "On or off"))));
+        tools.add(tool("wait", "Wait until Baritone is idle, or return early if health drops.", schema("seconds", property("integer", "1-60, default 45."))));
+    }
+
+    private static int bounded(JsonObject arguments, String name, int fallback, int minimum, int maximum) {
+        return Math.max(minimum, Math.min(maximum, Json.integer(arguments, name, fallback)));
+    }
+
+    private static boolean hasPosition(JsonObject arguments) {
+        int given = (arguments.has("x") ? 1 : 0) + (arguments.has("y") ? 1 : 0) + (arguments.has("z") ? 1 : 0);
+        if (given != 0 && given != 3) {
+            throw new IllegalArgumentException("Give x, y and z together");
+        }
+        return given == 3;
+    }
+
+    private static BlockPos blockPosition(JsonObject arguments) {
+        return hasPosition(arguments) ? new BlockPos(arguments.get("x").getAsInt(), arguments.get("y").getAsInt(), arguments.get("z").getAsInt()) : null;
+    }
+
+    private static String required(JsonObject arguments, String name) {
+        String value = Json.string(arguments, name, "").trim();
+        if (value.isEmpty()) {
+            throw new IllegalArgumentException(name + " is required");
+        }
+        return value;
     }
 
     public static JsonObject call(String name, JsonObject arguments) throws Exception {
@@ -52,6 +131,22 @@ public final class BaritoneTools {
                 yield BaritoneBridge.setSetting(setting, toSettingValue(value), timeout);
             }
             case "list_commands" -> BaritoneBridge.commands(timeout);
+            case "get_inventory" -> Actions.inventory();
+            case "scan" -> Actions.scan(bounded(arguments, "radius", 16, 1, 48), Json.array(arguments, "blocks"));
+            case "craft" -> Actions.craft(required(arguments, "item"), bounded(arguments, "count", 1, 1, 576));
+            case "smelt" -> Actions.smelt(required(arguments, "item"), bounded(arguments, "count", 1, 1, 64), Json.string(arguments, "fuel", ""));
+            case "collect_furnace" -> Actions.collectFurnace();
+            case "equip" -> Actions.equip(required(arguments, "item"), Json.string(arguments, "slot", "armor"));
+            case "eat" -> Actions.eat(Json.string(arguments, "item", ""));
+            case "place_block" -> Actions.place(required(arguments, "item"), blockPosition(arguments));
+            case "use_on_block" -> Actions.useOnBlock(Json.string(arguments, "block", ""), blockPosition(arguments), Json.string(arguments, "item", ""));
+            case "use_item" -> Actions.useItem(required(arguments, "item"),
+                    hasPosition(arguments) ? new Vec3(arguments.get("x").getAsDouble(), arguments.get("y").getAsDouble(), arguments.get("z").getAsDouble()) : null,
+                    arguments.has("holdSeconds") ? arguments.get("holdSeconds").getAsDouble() : 0.0);
+            case "attack" -> Actions.attack(required(arguments, "entity"), bounded(arguments, "count", 1, 1, 64), bounded(arguments, "seconds", 30, 1, 60));
+            case "interact_entity" -> Actions.interactEntity(required(arguments, "entity"), Json.string(arguments, "item", ""));
+            case "set_guard" -> Actions.setGuard(Json.bool(arguments, "enabled", false));
+            case "wait" -> Actions.waitIdle(bounded(arguments, "seconds", 45, 1, 60));
             default -> throw new IllegalArgumentException("Unknown tool: " + name);
         };
     }

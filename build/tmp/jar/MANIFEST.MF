@@ -1,5 +1,0 @@
-Manifest-Version: 1.0
-Implementation-Title: Baritone MCP
-Implementation-Version: 1.0.0
-Fabric-Mapping-Namespace: official
-

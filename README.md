@@ -1,16 +1,20 @@
 # Baritone MCP
 
-A local MCP (Model Context Protocol) server embedded in the Baritone Fabric mod for Minecraft 26.3. It lets an AI agent execute Baritone commands and read or change gameplay settings while Minecraft is running.
+A local MCP (Model Context Protocol) server embedded in the Baritone Fabric mod for Minecraft 26.3. It lets an AI agent execute Baritone commands, craft, smelt, equip, eat, place blocks and fight, and read or change gameplay settings while Minecraft is running.
+
+This is a fork of [MelvinMod/baritone-mcp](https://github.com/MelvinMod/baritone-mcp). It adds the player actions, requires a token, and refuses requests from web pages.
 
 The server uses the JDK's built-in HTTP server and Gson. No extra runtime dependencies are required.
 
 ## Build
 
-Requirements: Java 21 or newer.
+Requirements: Java 25 and an installed Minecraft 26.3 client. The game jars are only used to compile and are not included.
 
 ```bash
-./gradlew build
+./gradlew build -PminecraftClasspath=/path/minecraft-client-26.3.jar:/path/other-game-library.jar
 ```
+
+List the client jar and the libraries it needs, separated like a Java classpath.
 
 The merged mod jar is written to:
 
@@ -21,8 +25,6 @@ build/libs/baritone-fabric-26.3-mcp.jar
 The build takes the original `libs/baritone-fabric-26.3.jar`, keeps all of its classes, assets, mixins, and the nested nether-pathfinder jar, and adds the MCP classes and a merged `fabric.mod.json`. The mod ID stays `baritone`, so the original Baritone jar must not be present at the same time.
 
 ## Install
-
-The jar is already tested on 26.3 with OpenCode (DeepSeek V4.1)
 
 To install manually, put `baritone-fabric-26.3-mcp.jar` in the instance's `mods` folder and remove any other Baritone jar.
 
@@ -41,7 +43,9 @@ Default contents:
   "enabled": true,
   "host": "127.0.0.1",
   "port": 8080,
-  "requestTimeoutSeconds": 30
+  "requestTimeoutSeconds": 30,
+  "allowMultiplayerActions": false,
+  "token": "<generated on first launch>"
 }
 ```
 
@@ -49,6 +53,8 @@ Default contents:
 - `host`: keep `127.0.0.1` unless remote access is intentionally required.
 - `port`: HTTP port.
 - `requestTimeoutSeconds`: default maximum wait for the Minecraft main thread.
+- `allowMultiplayerActions`: player actions such as `craft` and `attack` only work in single-player unless this is `true`. Many servers ban this kind of automation.
+- `token`: secret that clients must send as `Authorization: Bearer <token>`. Keep it private.
 
 The enabled flag, host, and port can be overridden with the system properties `baritone.mcp.enabled`, `baritone.mcp.host`, and `baritone.mcp.port`.
 
@@ -76,7 +82,8 @@ For clients with native HTTP MCP support:
   "mcpServers": {
     "baritone": {
       "type": "http",
-      "url": "http://127.0.0.1:8080/mcp"
+      "url": "http://127.0.0.1:8080/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
     }
   }
 }
@@ -89,7 +96,7 @@ For clients that only support stdio, bridge through `mcp-remote`:
   "mcpServers": {
     "baritone": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "http://127.0.0.1:8080/mcp"]
+      "args": ["-y", "mcp-remote", "http://127.0.0.1:8080/mcp", "--header", "Authorization: Bearer <token>"]
     }
   }
 }
@@ -134,6 +141,22 @@ Lists can be passed as JSON arrays, maps as JSON objects, and vectors as three-e
 
 Returns every Baritone command with its aliases, short description, and help text.
 
+### Player actions
+
+| Tool | What it does |
+|---|---|
+| `get_inventory` | Items, equipment, durability, food and health |
+| `scan` | Nearby mobs, and positions of chosen blocks |
+| `craft` | Crafts an item, using or placing a crafting table when needed |
+| `smelt`, `collect_furnace` | Loads a furnace and takes the result |
+| `equip`, `eat` | Wears armor, holds items, eats |
+| `place_block`, `use_on_block`, `use_item`, `interact_entity` | Right-click actions, including beds, buckets and portals |
+| `attack` | Hunts one type of mob and stops at low health |
+| `set_guard` | Fights hostile mobs in reach and eats when hungry while other work runs |
+| `wait` | Waits for Baritone to finish, or returns early if health drops |
+
+`attack` and the guard never target players, tamed animals or named mobs. The Baritone `stop` command also stops a running action. The guard cannot prevent every death: it does not handle lava, falls or ranged attackers.
+
 ## Setting policy
 
 Only gameplay-behavior settings are exposed. The allowlist is explicit and a denylist rejects visual, camera, chat, rendering, and anti-cheat settings. The Baritone commands that read or change settings directly are blocked so the policy cannot be bypassed through `execute_command`.
@@ -142,7 +165,7 @@ Excluded settings include `smoothLook`, `freeLook`, `legitMine`, `antiCheatCompa
 
 ## Security
 
-The server binds to `127.0.0.1` by default and has no authentication. Anyone who can reach the port can execute Baritone commands and change exposed settings. Do not bind it to a public interface unless you understand the risk.
+The server binds to `127.0.0.1` by default. Every endpoint except `/health` requires the token. Requests that carry an `Origin` header or an unknown `Host` are refused, so web pages cannot control the game. Traffic is not encrypted, so do not bind the server to a public interface.
 
 ## Project layout
 
