@@ -66,6 +66,9 @@ public final class BaritoneTools {
         tools.add(tool("craft", "Craft an item from the inventory. Uses a crafting table in reach, or places one from the inventory. Intermediate items are not crafted automatically.", schema("item!", item, "count", property("integer", "How many items to make, default 1."))));
         tools.add(tool("smelt", "Load a furnace in reach, or place one from the inventory, and return at once.", schema("item!", property("string", "Input item, for example raw_iron or beef."), "count", property("integer", "1-64, default 1."), "fuel", property("string", "Fuel item. Chosen automatically if omitted."))));
         tools.add(tool("collect_furnace", "Take finished items from the furnace in reach.", emptySchema()));
+        tools.add(tool("check_container", "List what is inside a chest, barrel or shulker box in reach. Use scan with blocks to find chests farther away.", schema("x", x, "y", y, "z", z)));
+        tools.add(tool("take_from_container", "Take items from a chest, barrel or shulker box in reach.", schema("item", property("string", "Item id. Omit to take everything."), "count", property("integer", "How many. Omit for all."), "x", x, "y", y, "z", z)));
+        tools.add(tool("put_in_container", "Store items in a chest, barrel or shulker box in reach.", schema("item!", item, "count", property("integer", "How many. Omit for all."), "x", x, "y", y, "z", z)));
         tools.add(tool("equip", "Wear armor, or hold an item.", schema("item!", item, "slot", property("string", "armor (default), mainhand or offhand. Use offhand for shields."))));
         tools.add(tool("eat", "Eat until one item is consumed. Picks the best safe food if no item is given.", schema("item", item)));
         tools.add(tool("place_block", "Place a block or bed, at a position or on the nearest free floor.", schema("item!", item, "x", x, "y", y, "z", z)));
@@ -136,6 +139,9 @@ public final class BaritoneTools {
             case "craft" -> Actions.craft(required(arguments, "item"), bounded(arguments, "count", 1, 1, 576));
             case "smelt" -> Actions.smelt(required(arguments, "item"), bounded(arguments, "count", 1, 1, 64), Json.string(arguments, "fuel", ""));
             case "collect_furnace" -> Actions.collectFurnace();
+            case "check_container" -> Actions.checkStorage(blockPosition(arguments));
+            case "take_from_container" -> Actions.transfer(true, Json.string(arguments, "item", ""), bounded(arguments, "count", 0, 0, 3456), blockPosition(arguments));
+            case "put_in_container" -> Actions.transfer(false, required(arguments, "item"), bounded(arguments, "count", 0, 0, 3456), blockPosition(arguments));
             case "equip" -> Actions.equip(required(arguments, "item"), Json.string(arguments, "slot", "armor"));
             case "eat" -> Actions.eat(Json.string(arguments, "item", ""));
             case "place_block" -> Actions.place(required(arguments, "item"), blockPosition(arguments));

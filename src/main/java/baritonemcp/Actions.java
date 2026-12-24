@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
@@ -31,7 +32,9 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.AbstractCraftingMenu;
 import net.minecraft.world.inventory.AbstractFurnaceMenu;
+import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.ShulkerBoxMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
@@ -47,8 +50,10 @@ import net.minecraft.world.phys.Vec3;
  * game thread for single steps, so the game keeps ticking while it waits for the server.
  */
 public final class Actions {
-    private static final ReentrantLock LOCK = new ReentrantLock();
+    private static final ReentrantLock LOCK = new ReentrantLock(true);
     private static final long STEP_TIMEOUT = 5000L;
+    /** Long enough for the guard to finish a fight step or a meal. */
+    private static final long LOCK_WAIT = 8000L;
     private static final float FLEE_HEALTH = 7.0F;
     private static final Set<String> BAD_FOOD = Set.of("minecraft:rotten_flesh", "minecraft:spider_eye",
             "minecraft:poisonous_potato", "minecraft:pufferfish", "minecraft:chicken", "minecraft:suspicious_stew",
@@ -105,7 +110,7 @@ public final class Actions {
     }
 
     private static JsonObject exclusive(boolean stopBaritone, Callable<JsonObject> action) throws Exception {
-        if (!LOCK.tryLock()) {
+        if (!LOCK.tryLock(LOCK_WAIT, TimeUnit.MILLISECONDS)) {
             throw new IllegalStateException("Another action is still running. Wait for it, or run the stop command.");
         }
         try {
@@ -829,6 +834,145 @@ public final class Actions {
                 });
                 Thread.sleep(250L);
                 return result;
+            } finally {
+                closeMenu();
+            }
+        });
+    }
+
+    // ---- chests ----
+
+    private static boolean isStorage(BlockState state) {
+        String id = blockId(state);
+        return id.endsWith("chest") || id.equals("minecraft:barrel") || id.endsWith("shulker_box");
+    }
+
+    /** Opens the given container, or the nearest one in reach. */
+    private static BlockPos openStorage(BlockPos requested) throws Exception {
+        closeMenu();
+        BlockPos opened = main(() -> {
+            List<BlockPos> options = requested == null ? blocksNear(5, Actions::isStorage) : List.of(requested);
+            for (BlockPos pos : options) {
+                if (!isStorage(mc().level.getBlockState(pos))) {
+                    throw new IllegalArgumentException("That block is not a chest, barrel or shulker box");
+                }
+                BlockHitResult hit = visible(pos, null);
+                if (hit != null) {
+                    useOn(hit);
+                    return pos;
+                }
+            }
+            throw new IllegalStateException("No chest, barrel or shulker box is visible and in reach. Go closer first.");
+        });
+        if (!waitFor(2000L, () -> player().containerMenu instanceof ChestMenu || player().containerMenu instanceof ShulkerBoxMenu)) {
+            throw new IllegalStateException("The container did not open. A solid block above a chest keeps it shut.");
+        }
+        Thread.sleep(200L);
+        return opened;
+    }
+
+    private static List<Slot> storageSlots(AbstractContainerMenu menu) {
+        return menu.slots.stream().filter(slot -> slot.container != player().getInventory()).toList();
+    }
+
+    private static JsonObject describeStorage(BlockPos pos) {
+        JsonArray items = new JsonArray();
+        int free = 0;
+        for (Slot slot : storageSlots(player().containerMenu)) {
+            if (slot.hasItem()) {
+                items.add(describe(slot.getItem()));
+            } else {
+                free++;
+            }
+        }
+        JsonObject result = new JsonObject();
+        result.addProperty("block", blockId(mc().level.getBlockState(pos)));
+        result.add("position", position(pos));
+        result.add("items", items);
+        result.addProperty("freeSlots", free);
+        return result;
+    }
+
+    public static JsonObject checkStorage(BlockPos pos) throws Exception {
+        return exclusive(true, () -> {
+            try {
+                BlockPos opened = openStorage(pos);
+                return main(() -> describeStorage(opened));
+            } finally {
+                closeMenu();
+            }
+        });
+    }
+
+    private static int countIn(List<Slot> slots, String id) {
+        int total = 0;
+        for (Slot slot : slots) {
+            if (slot.hasItem() && (id.isEmpty() || Recipes.itemId(slot.getItem()).equals(id))) {
+                total += slot.getItem().getCount();
+            }
+        }
+        return total;
+    }
+
+    /** Moves up to amount items between the two halves of the open menu. */
+    private static void move(List<Slot> from, List<Slot> to, String id, int amount) {
+        int left = amount;
+        for (Slot source : from) {
+            ItemStack stack = source.getItem();
+            if (left <= 0) {
+                return;
+            }
+            if (stack.isEmpty() || !id.isEmpty() && !Recipes.itemId(stack).equals(id)) {
+                continue;
+            }
+            int before = stack.getCount();
+            if (before <= left) {
+                click(source.index, 0, ContainerInput.QUICK_MOVE);
+            } else {
+                ItemStack wanted = stack.copy();
+                click(source.index, 0, ContainerInput.PICKUP);
+                int rest = left;
+                for (Slot target : to) {
+                    while (rest > 0 && target.mayPlace(wanted) && (!target.hasItem()
+                            || ItemStack.isSameItemSameComponents(target.getItem(), wanted)
+                            && target.getItem().getCount() < target.getMaxStackSize(wanted))) {
+                        click(target.index, 1, ContainerInput.PICKUP);
+                        rest--;
+                    }
+                }
+                click(source.index, 0, ContainerInput.PICKUP);
+            }
+            left -= before - (source.hasItem() ? source.getItem().getCount() : 0);
+        }
+    }
+
+    /** Takes from or puts into a container. An empty item means everything; a count of 0 means all of it. */
+    public static JsonObject transfer(boolean take, String rawItem, int amount, BlockPos pos) throws Exception {
+        String id = Recipes.normalize(rawItem);
+        return exclusive(true, () -> {
+            try {
+                BlockPos opened = openStorage(pos);
+                int before = main(() -> {
+                    AbstractContainerMenu menu = player().containerMenu;
+                    List<Slot> storage = storageSlots(menu);
+                    List<Slot> inventory = inventorySlots(menu);
+                    int available = countIn(take ? storage : inventory, id);
+                    if (available == 0) {
+                        throw new IllegalStateException((id.isEmpty() ? "Nothing" : "No " + id) + (take ? " in the container" : " in the inventory"));
+                    }
+                    move(take ? storage : inventory, take ? inventory : storage, id, amount == 0 ? available : amount);
+                    return available;
+                });
+                Thread.sleep(250L);
+                return main(() -> {
+                    AbstractContainerMenu menu = player().containerMenu;
+                    int moved = before - countIn(take ? storageSlots(menu) : inventorySlots(menu), id);
+                    int wanted = amount == 0 ? before : amount;
+                    JsonObject result = message(moved >= wanted ? "Done" : before < wanted ? "Moved all there was" : "Ran out of space");
+                    result.addProperty("moved", moved);
+                    result.add("container", describeStorage(opened));
+                    return result;
+                });
             } finally {
                 closeMenu();
             }

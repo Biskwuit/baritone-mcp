@@ -7,7 +7,7 @@ import com.google.gson.JsonObject;
 
 public final class JsonRpc {
     public static final String SERVER_NAME = "baritone-mcp";
-    public static final String SERVER_VERSION = "1.1.0";
+    public static final String SERVER_VERSION = "1.2.0";
     private static final String LATEST_PROTOCOL = "2025-06-18";
     private static final String[] SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18"};
 

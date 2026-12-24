@@ -149,6 +149,7 @@ Returns every Baritone command with its aliases, short description, and help tex
 | `scan` | Nearby mobs, and positions of chosen blocks |
 | `craft` | Crafts an item, using or placing a crafting table when needed |
 | `smelt`, `collect_furnace` | Loads a furnace and takes the result |
+| `check_container`, `take_from_container`, `put_in_container` | Lists and moves items in chests, barrels and shulker boxes |
 | `equip`, `eat` | Wears armor, holds items, eats |
 | `place_block`, `use_on_block`, `use_item`, `interact_entity` | Right-click actions, including beds, buckets and portals |
 | `attack` | Hunts one type of mob and stops at low health |
