@@ -146,11 +146,13 @@ Returns every Baritone command with its aliases, short description, and help tex
 | Tool | What it does |
 |---|---|
 | `get_inventory` | Items, equipment, durability, food and health |
-| `scan` | Nearby mobs, and positions of chosen blocks |
+| `scan` | Nearby mobs, and positions of chosen blocks, with their states if asked |
 | `craft` | Crafts an item, using or placing a crafting table when needed |
 | `smelt`, `collect_furnace` | Loads a furnace and takes the result |
 | `check_container`, `take_from_container`, `put_in_container` | Lists and moves items in chests, barrels and shulker boxes |
 | `equip`, `eat` | Wears armor, holds items, eats |
+| `break_block` | Breaks one block in reach, sneaking if asked, for servers where that fells a whole tree |
+| `read_chat`, `send_chat` | Reads recent chat and says something in public chat. Commands are refused |
 | `place_block`, `use_on_block`, `use_item`, `interact_entity` | Right-click actions, including beds, buckets and portals |
 | `attack` | Hunts one type of mob and stops at low health |
 | `set_guard` | Fights hostile mobs in reach and eats when hungry while other work runs |
