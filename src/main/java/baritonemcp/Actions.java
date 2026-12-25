@@ -399,7 +399,7 @@ public final class Actions {
         return done;
     }
 
-    private static boolean tryPlace(BlockPos pos, Direction support) {
+    private static boolean tryPlace(BlockPos pos, Direction support, Direction look) {
         BlockPos neighbor = pos.relative(support);
         if (!mc().level.getBlockState(pos).canBeReplaced() || mc().level.getBlockState(neighbor).canBeReplaced()) {
             return false;
@@ -411,12 +411,20 @@ public final class Actions {
         if (hit == null) {
             return false;
         }
+        if (look != null) {
+            Vec3 aim = hit.getLocation().subtract(player().getEyePosition());
+            boolean alongX = Math.abs(aim.x) > Math.abs(aim.z);
+            Direction facing = alongX ? (aim.x > 0 ? Direction.EAST : Direction.WEST) : (aim.z > 0 ? Direction.SOUTH : Direction.NORTH);
+            if (facing != look) {
+                return false;
+            }
+        }
         // The client result is unreliable for multi-block items, so the caller checks the world instead.
         useOn(hit);
         return true;
     }
 
-    private static BlockPos placeHeld(String id, BlockPos requested) throws Exception {
+    private static BlockPos placeHeld(String id, BlockPos requested, Direction look) throws Exception {
         List<BlockPos> spots = new ArrayList<>();
         if (requested != null) {
             spots.add(requested);
@@ -428,7 +436,7 @@ public final class Actions {
         for (BlockPos spot : spots) {
             checkAborted(started);
             for (Direction support : requested == null ? new Direction[] {Direction.DOWN} : Direction.values()) {
-                if (!main(() -> tryPlace(spot, support))) {
+                if (!main(() -> tryPlace(spot, support, look))) {
                     continue;
                 }
                 Thread.sleep(60L);
@@ -448,7 +456,7 @@ public final class Actions {
         String id = Recipes.normalize(rawItem);
         return exclusive(true, () -> {
             requireHeld(id);
-            BlockPos placed = placeHeld(id, pos);
+            BlockPos placed = placeHeld(id, pos, null);
             JsonObject result = message("Placed " + id);
             result.add("position", position(placed));
             return result;
@@ -595,6 +603,163 @@ public final class Actions {
         });
     }
 
+    /** Why a batch should give way to the guard, or null. */
+    private static String danger(float startHealth) throws Exception {
+        return main(() -> {
+            if (!player().isAlive()) {
+                return "The player died";
+            }
+            if (player().getHealth() < startHealth - 3.0F) {
+                return "Health dropped";
+            }
+            return living(5.0, Actions::hostile).isEmpty() ? null : "A hostile mob is close";
+        });
+    }
+
+    private static List<BlockPos> positions(JsonArray raw) {
+        if (raw == null || raw.isEmpty() || raw.size() > 128) {
+            throw new IllegalArgumentException("Give 1 to 128 positions as [x, y, z]");
+        }
+        List<BlockPos> result = new ArrayList<>();
+        for (JsonElement element : raw) {
+            JsonArray p = element.getAsJsonArray();
+            result.add(new BlockPos(p.get(0).getAsInt(), p.get(1).getAsInt(), p.get(2).getAsInt()));
+        }
+        return result;
+    }
+
+    private static JsonObject batchResult(int done, JsonArray failed, String stopped) {
+        JsonObject result = message(stopped == null ? "Done" : "Stopped early: " + stopped);
+        result.addProperty("done", done);
+        result.add("failed", failed);
+        return result;
+    }
+
+    private static JsonArray triple(BlockPos pos) {
+        JsonArray json = new JsonArray();
+        json.add(pos.getX());
+        json.add(pos.getY());
+        json.add(pos.getZ());
+        return json;
+    }
+
+    /** Breaks the blocks that are in reach, each with the best tool, at normal speed. */
+    public static JsonObject breakMany(JsonArray raw) throws Exception {
+        List<BlockPos> wanted = positions(raw);
+        return exclusive(true, () -> {
+            float health = main(() -> player().getHealth());
+            long begun = System.nanoTime();
+            JsonArray failed = new JsonArray();
+            int done = 0;
+            for (BlockPos pos : wanted) {
+                checkAborted(begun);
+                String stopped = danger(health);
+                if (stopped != null) {
+                    return batchResult(done, failed, stopped);
+                }
+                Direction[] side = new Direction[1];
+                int ticks = main(() -> {
+                    BlockState state = mc().level.getBlockState(pos);
+                    BlockHitResult hit = state.isAir() ? null : visible(pos, null);
+                    if (hit == null) {
+                        return -1;
+                    }
+                    ItemStack best = null;
+                    for (int i = 0; i < 36; i++) {
+                        ItemStack stack = player().getInventory().getItem(i);
+                        if (stack.isEmpty() || stack.isDamageableItem() && stack.getMaxDamage() - stack.getDamageValue() < 2) {
+                            continue;
+                        }
+                        if (stack.getDestroySpeed(state) > (best == null ? 1.0F : best.getDestroySpeed(state))) {
+                            best = stack;
+                        }
+                    }
+                    if (best != null) {
+                        ItemStack tool = best;
+                        hold(stack -> stack == tool);
+                    }
+                    float speed = state.getDestroyProgress(player(), mc().level, pos);
+                    if (speed <= 0.004F) {
+                        return -1;
+                    }
+                    side[0] = hit.getDirection();
+                    player().lookAt(EntityAnchorArgument.Anchor.EYES, hit.getLocation());
+                    sendBreak(ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK, pos, side[0]);
+                    return speed >= 1.0F ? 0 : (int) Math.ceil(1.0F / speed) + 1;
+                });
+                if (ticks < 0) {
+                    failed.add(triple(pos));
+                    continue;
+                }
+                if (ticks > 0) {
+                    Thread.sleep(ticks * 50L);
+                    main(() -> {
+                        sendBreak(ServerboundPlayerActionPacket.Action.STOP_DESTROY_BLOCK, pos, side[0]);
+                        return null;
+                    });
+                }
+                if (waitFor(700L, () -> mc().level.getBlockState(pos).canBeReplaced())) {
+                    done++;
+                } else {
+                    failed.add(triple(pos));
+                }
+            }
+            return batchResult(done, failed, null);
+        });
+    }
+
+    /** Places one kind of block at the positions that are in reach, in order. */
+    public static JsonObject placeMany(String rawItem, JsonArray raw, String rawLook) throws Exception {
+        String id = Recipes.normalize(rawItem);
+        List<BlockPos> wanted = positions(raw);
+        Direction look = rawLook.isBlank() ? null : Direction.byName(rawLook);
+        if (!rawLook.isBlank() && (look == null || look.getAxis().isVertical())) {
+            throw new IllegalArgumentException("look must be north, south, east or west");
+        }
+        return exclusive(true, () -> {
+            float health = main(() -> player().getHealth());
+            long begun = System.nanoTime();
+            JsonArray failed = new JsonArray();
+            int done = 0;
+            for (BlockPos pos : wanted) {
+                checkAborted(begun);
+                String stopped = danger(health);
+                if (stopped == null && !main(() -> holdItem(id))) {
+                    stopped = "No " + id + " left";
+                }
+                if (stopped != null) {
+                    return batchResult(done, failed, stopped);
+                }
+                try {
+                    placeHeld(id, pos, look);
+                    done++;
+                } catch (IllegalStateException refused) {
+                    checkAborted(begun);
+                    failed.add(triple(pos));
+                }
+            }
+            return batchResult(done, failed, null);
+        });
+    }
+
+    public static JsonObject respawn() throws Exception {
+        main(() -> {
+            LocalPlayer player = player();
+            if (!mc().hasSingleplayerServer() && !McpConfig.current().allowMultiplayerActions) {
+                throw new IllegalStateException("Player actions are limited to single-player worlds (allowMultiplayerActions is false)");
+            }
+            if (player.isAlive()) {
+                throw new IllegalStateException("The player is alive");
+            }
+            player.respawn();
+            return null;
+        });
+        if (!waitFor(5000L, () -> mc().player != null && mc().player.isAlive())) {
+            throw new IllegalStateException("The server did not respawn the player");
+        }
+        return message("Respawned");
+    }
+
     private static void sendBreak(ServerboundPlayerActionPacket.Action action, BlockPos pos, Direction side) {
         player().connection.send(new ServerboundPlayerActionPacket(action, pos, side));
         player().swing(InteractionHand.MAIN_HAND, player().getMainHandItem().getInteractAnimation(), false);
@@ -688,7 +853,7 @@ public final class Actions {
                 throw new IllegalStateException("No " + id + " in reach or in the inventory. Craft one, or go to one first.");
             }
             Thread.sleep(100L);
-            placeHeld(id, null);
+            placeHeld(id, null, null);
             hit = main(() -> stationHit(id));
             if (hit == null) {
                 throw new IllegalStateException("Placed " + id + " but cannot reach it");

@@ -151,6 +151,8 @@ Returns every Baritone command with its aliases, short description, and help tex
 | `smelt`, `collect_furnace` | Loads a furnace and takes the result |
 | `check_container`, `take_from_container`, `put_in_container` | Lists and moves items in chests, barrels and shulker boxes |
 | `equip`, `eat` | Wears armor, holds items, eats |
+| `break_blocks`, `place_blocks` | Break or place many blocks in reach. They give way when a hostile mob comes close |
+| `respawn` | Respawns after dying |
 | `break_block` | Breaks one block in reach, sneaking if asked, for servers where that fells a whole tree |
 | `read_chat`, `send_chat` | Reads recent chat and says something in public chat. Commands are refused |
 | `place_block`, `use_on_block`, `use_item`, `interact_entity` | Right-click actions, including beds, buckets and portals |
